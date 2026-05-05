@@ -3,64 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>BOMB MONITOR - FINAL VERSION</title>
+    <title>BOMB DEFUSAL SYSTEM</title>
     <style>
-        body { 
-            background: black; 
-            color: white; 
-            font-family: 'Courier New', Courier, monospace; 
-            text-align: center; 
-            padding-top: 50px; 
-            overflow: hidden; 
-            transition: background-color 0.5s; 
-        }
-        #timer { 
-            font-size: 20vw; 
-            font-weight: bold; 
-            margin: 20px 0; 
-            letter-spacing: 5px;
-        }
-        #msg { 
-            font-size: 5vw; 
-            color: #00FF00; 
-            min-height: 1.5em; 
-            margin-bottom: 20px;
-        }
-        button { 
-            background: none; 
-            border: 2px solid white; 
-            color: white; 
-            padding: 20px 40px; 
-            font-size: 20px; 
-            cursor: pointer; 
-            border-radius: 10px; 
-            margin: 10px; 
-        }
-        button:active { 
-            background: white; 
-            color: black; 
-        }
-        #ui { 
-            display: none; 
-            margin-top: 30px; 
-        }
-        input { 
-            background: #333; 
-            color: white; 
-            border: 1px solid white; 
-            font-size: 30px; 
-            width: 80px; 
-            text-align: center; 
-            border-radius: 5px; 
-            margin-bottom: 20px;
-        }
-        .start-btn {
-            border-color: #FF4444 !important;
-            color: #FF4444 !important;
-            font-weight: bold;
-            display: block;
-            margin: 20px auto;
-        }
+        body { background: black; color: white; font-family: 'Courier New', Courier, monospace; text-align: center; padding-top: 50px; overflow: hidden; transition: background-color 0.5s; }
+        #timer { font-size: 20vw; font-weight: bold; margin: 20px 0; letter-spacing: 5px; text-shadow: 0 0 10px rgba(255,0,0,0.5); }
+        #msg { font-size: 4.5vw; color: #00FF00; min-height: 2em; margin-bottom: 20px; font-weight: bold; }
+        button { background: rgba(0, 255, 0, 0.1); border: 2px solid #00FF00; color: #00FF00; padding: 20px 40px; font-size: 20px; cursor: pointer; border-radius: 5px; margin: 10px; text-transform: uppercase; font-weight: bold; }
+        button:active { background: #00FF00; color: black; }
+        #ui { display: none; margin-top: 30px; }
+        input { background: #222; color: #00FF00; border: 1px solid #00FF00; font-size: 30px; width: 80px; text-align: center; border-radius: 5px; margin-bottom: 20px; text-transform: uppercase; }
+        .start-btn { border-color: #FF0000 !important; color: #FF0000 !important; background: rgba(255, 0, 0, 0.1); display: block; margin: 20px auto; }
+        .start-btn:active { background: #FF0000; color: white; }
+        .label { font-size: 14px; color: #888; margin-bottom: 5px; }
     </style>
 </head>
 <body>
@@ -68,17 +22,16 @@
     <audio id="b" src="時計じかけ.mp3" loop></audio>
     <audio id="s" src="成功.mp3"></audio>
     <audio id="e" src="爆発.mp3"></audio>
+    <audio id="c" src="ワイヤ正解.mp3"></audio> <div id="timer">180.00</div>
+    <div id="msg">SYSTEM OFFLINE<br>対象デバイスをスキャンしてください</div>
 
-    <div id="timer">180.00</div>
-    <div id="msg">Bluetooth未接続</div>
-
-    <button id="connectBtn" onclick="connectBLE()">PICOを検索して接続</button>
+    <button id="connectBtn" onclick="connectBLE()">デバイスへ接続</button>
 
     <div id="ui">
-        <p>パターン入力 (A-I):</p>
+        <div class="label">解除プロトコル (A-I):</div>
         <input type="text" id="p" maxlength="1" placeholder="A">
-        <button onclick="sendData(document.getElementById('p').value)">セット</button>
-        <button class="start-btn" onclick="sendData('S')">MISSION START</button>
+        <button onclick="sendData(document.getElementById('p').value)">プロトコル送信</button>
+        <button class="start-btn" onclick="sendData('S')">ミッション開始</button>
     </div>
 
     <script>
@@ -87,90 +40,92 @@
         const UART_RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 
         let rxChar;
-        let isProcessingFinish = false; // 二重再生防止フラグ
+        let isProcessingFinish = false; 
 
         const b = document.getElementById('b'); // BGM
         const s = document.getElementById('s'); // 成功音
         const e = document.getElementById('e'); // 爆発音
+        const c = document.getElementById('c'); // ワイヤー正解音
 
         async function connectBLE() {
             try {
-                // iOSの音声制限を解除（一度再生してすぐ止める）
+                // iOSの音声制限を解除
                 b.play().then(() => { b.pause(); b.currentTime = 0; });
                 s.play().then(() => { s.pause(); s.currentTime = 0; });
                 e.play().then(() => { e.pause(); e.currentTime = 0; });
+                c.play().then(() => { c.pause(); c.currentTime = 0; });
 
-                // デバイス検索（Unnamed対策で全表示）
                 const device = await navigator.bluetooth.requestDevice({
                     acceptAllDevices: true, 
                     optionalServices: [UART_SERVICE_UUID]
                 });
 
-                document.getElementById('msg').innerText = "接続中...";
+                document.getElementById('msg').innerHTML = "通信確立中...<br>STAND BY";
                 const server = await device.gatt.connect();
                 const service = await server.getPrimaryService(UART_SERVICE_UUID);
                 
-                // --- 受信設定 (Pico -> iPhone) ---
                 const txChar = await service.getCharacteristic(UART_TX_UUID);
                 await txChar.startNotifications();
                 
                 txChar.addEventListener('characteristicvaluechanged', (event) => {
                     let v = new TextDecoder().decode(event.target.value);
                     
-                    // 1. 時間の更新
                     if (v.startsWith("TIME:")) {
                         document.getElementById('timer').innerText = v.replace("TIME:", "");
                     } 
-                    // 2. BGM開始
                     else if (v.includes("START_BGM")) {
-                        isProcessingFinish = false; // ゲーム開始時にフラグをリセット
+                        isProcessingFinish = false; 
                         b.currentTime = 0;
                         b.play();
                         document.body.style.backgroundColor = "black";
                     }
-                    // 3. 成功判定
+                    else if (v.includes("PLAY_CORRECT")) {
+                        // Picoから正解の合図が来たら音を鳴らす
+                        c.currentTime = 0;
+                        c.play();
+                    }
                     else if (v.includes("MISSION_COMPLETE")) {
                         if (!isProcessingFinish) {
                             isProcessingFinish = true;
                             b.pause();
                             s.play();
-                            document.body.style.backgroundColor = "#000088"; // 青
-                            document.getElementById('msg').innerText = "MISSION COMPLETE!";
+                            document.body.style.backgroundColor = "#001a33"; 
+                            document.getElementById('msg').innerHTML = "[ 完了 ]<br>爆発の阻止に成功した";
                         }
                     } 
-                    // 4. 失敗判定
                     else if (v.includes("MISSION_FAILED")) {
                         if (!isProcessingFinish) {
                             isProcessingFinish = true;
                             b.pause();
                             e.play();
-                            document.body.style.backgroundColor = "#880000"; // 赤
-                            document.getElementById('msg').innerText = "MISSION FAILED...";
+                            document.body.style.backgroundColor = "#330000"; 
+                            document.getElementById('msg').innerHTML = "[ 失敗 ]<br>直ちに退避せよ";
                         }
                     }
-                    // 5. 一般メッセージの表示
                     else if (v.startsWith("MSG:")) {
                         document.getElementById('msg').innerText = v.replace("MSG:", "");
                     }
                 });
 
-                // --- 送信設定 (iPhone -> Pico) ---
                 rxChar = await service.getCharacteristic(UART_RX_UUID);
 
-                document.getElementById('msg').innerText = "接続完了";
+                document.getElementById('msg').innerHTML = "接続完了<br>プロトコルを指定せよ";
                 document.getElementById('connectBtn').style.display = "none";
                 document.getElementById('ui').style.display = "block";
 
             } catch (error) {
-                console.error(error);
-                alert("接続エラーが発生しました。再読み込みして試してください。\n" + error);
-                document.getElementById('msg').innerText = "接続失敗";
+                alert("接続エラー。ページを更新してください。\n" + error);
+                document.getElementById('msg').innerHTML = "SYSTEM ERROR";
             }
         }
 
-        // Picoに文字を送る関数
         async function sendData(data) {
             if (!rxChar) return;
+            // 未入力でボタンを押した時の対策
+            if (data === "") {
+                document.getElementById('msg').innerHTML = "[警告] プロトコルが未入力だ";
+                return;
+            }
             try {
                 const encoder = new TextEncoder();
                 await rxChar.writeValue(encoder.encode(data.toUpperCase()));
