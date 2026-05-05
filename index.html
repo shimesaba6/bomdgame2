@@ -3,15 +3,64 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>BOMB MONITOR - ALL DEVICES</title>
+    <title>BOMB MONITOR - FINAL VERSION</title>
     <style>
-        body { background: black; color: white; font-family: 'Courier New', Courier, monospace; text-align: center; padding-top: 50px; overflow: hidden; transition: background-color 0.5s; }
-        #timer { font-size: 20vw; font-weight: bold; margin: 20px 0; }
-        #msg { font-size: 5vw; color: #00FF00; min-height: 1.5em; }
-        button { background: none; border: 2px solid white; color: white; padding: 20px; font-size: 20px; cursor: pointer; border-radius: 10px; margin: 10px; }
-        button:active { background: white; color: black; }
-        #ui { display: none; margin-top: 30px; }
-        input { background: #333; color: white; border: 1px solid white; font-size: 24px; width: 60px; text-align: center; border-radius: 5px; }
+        body { 
+            background: black; 
+            color: white; 
+            font-family: 'Courier New', Courier, monospace; 
+            text-align: center; 
+            padding-top: 50px; 
+            overflow: hidden; 
+            transition: background-color 0.5s; 
+        }
+        #timer { 
+            font-size: 20vw; 
+            font-weight: bold; 
+            margin: 20px 0; 
+            letter-spacing: 5px;
+        }
+        #msg { 
+            font-size: 5vw; 
+            color: #00FF00; 
+            min-height: 1.5em; 
+            margin-bottom: 20px;
+        }
+        button { 
+            background: none; 
+            border: 2px solid white; 
+            color: white; 
+            padding: 20px 40px; 
+            font-size: 20px; 
+            cursor: pointer; 
+            border-radius: 10px; 
+            margin: 10px; 
+        }
+        button:active { 
+            background: white; 
+            color: black; 
+        }
+        #ui { 
+            display: none; 
+            margin-top: 30px; 
+        }
+        input { 
+            background: #333; 
+            color: white; 
+            border: 1px solid white; 
+            font-size: 30px; 
+            width: 80px; 
+            text-align: center; 
+            border-radius: 5px; 
+            margin-bottom: 20px;
+        }
+        .start-btn {
+            border-color: #FF4444 !important;
+            color: #FF4444 !important;
+            font-weight: bold;
+            display: block;
+            margin: 20px auto;
+        }
     </style>
 </head>
 <body>
@@ -23,14 +72,13 @@
     <div id="timer">180.00</div>
     <div id="msg">Bluetooth未接続</div>
 
-    <button id="connectBtn" onclick="connectBLE()">PICOを検索</button>
+    <button id="connectBtn" onclick="connectBLE()">PICOを検索して接続</button>
 
     <div id="ui">
         <p>パターン入力 (A-I):</p>
-        <input type="text" id="p" maxlength="1">
+        <input type="text" id="p" maxlength="1" placeholder="A">
         <button onclick="sendData(document.getElementById('p').value)">セット</button>
-        <br><br>
-        <button onclick="sendData('S')" style="border-color: #FF4444; color: #FF4444;">MISSION START</button>
+        <button class="start-btn" onclick="sendData('S')">MISSION START</button>
     </div>
 
     <script>
@@ -39,16 +87,20 @@
         const UART_RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 
         let rxChar;
-        const b = document.getElementById('b');
-        const s = document.getElementById('s');
-        const e = document.getElementById('e');
+        let isProcessingFinish = false; // 二重再生防止フラグ
+
+        const b = document.getElementById('b'); // BGM
+        const s = document.getElementById('s'); // 成功音
+        const e = document.getElementById('e'); // 爆発音
 
         async function connectBLE() {
             try {
-                // iOSの音声制限解除
-                b.play().then(() => b.pause());
+                // iOSの音声制限を解除（一度再生してすぐ止める）
+                b.play().then(() => { b.pause(); b.currentTime = 0; });
+                s.play().then(() => { s.pause(); s.currentTime = 0; });
+                e.play().then(() => { e.pause(); e.currentTime = 0; });
 
-                // 【ここを修正】フィルターを外してすべてのデバイスを表示
+                // デバイス検索（Unnamed対策で全表示）
                 const device = await navigator.bluetooth.requestDevice({
                     acceptAllDevices: true, 
                     optionalServices: [UART_SERVICE_UUID]
@@ -58,35 +110,51 @@
                 const server = await device.gatt.connect();
                 const service = await server.getPrimaryService(UART_SERVICE_UUID);
                 
-                // 受信設定 (Pico -> iPhone)
+                // --- 受信設定 (Pico -> iPhone) ---
                 const txChar = await service.getCharacteristic(UART_TX_UUID);
                 await txChar.startNotifications();
+                
                 txChar.addEventListener('characteristicvaluechanged', (event) => {
                     let v = new TextDecoder().decode(event.target.value);
                     
+                    // 1. 時間の更新
                     if (v.startsWith("TIME:")) {
                         document.getElementById('timer').innerText = v.replace("TIME:", "");
                     } 
+                    // 2. BGM開始
                     else if (v.includes("START_BGM")) {
-                        b.currentTime = 0; b.play();
+                        isProcessingFinish = false; // ゲーム開始時にフラグをリセット
+                        b.currentTime = 0;
+                        b.play();
                         document.body.style.backgroundColor = "black";
                     }
+                    // 3. 成功判定
                     else if (v.includes("MISSION_COMPLETE")) {
-                        b.pause(); s.play();
-                        document.body.style.backgroundColor = "#000088";
-                        document.getElementById('msg').innerText = "MISSION COMPLETE!";
+                        if (!isProcessingFinish) {
+                            isProcessingFinish = true;
+                            b.pause();
+                            s.play();
+                            document.body.style.backgroundColor = "#000088"; // 青
+                            document.getElementById('msg').innerText = "MISSION COMPLETE!";
+                        }
                     } 
+                    // 4. 失敗判定
                     else if (v.includes("MISSION_FAILED")) {
-                        b.pause(); e.play();
-                        document.body.style.backgroundColor = "#880000";
-                        document.getElementById('msg').innerText = "MISSION FAILED...";
+                        if (!isProcessingFinish) {
+                            isProcessingFinish = true;
+                            b.pause();
+                            e.play();
+                            document.body.style.backgroundColor = "#880000"; // 赤
+                            document.getElementById('msg').innerText = "MISSION FAILED...";
+                        }
                     }
+                    // 5. 一般メッセージの表示
                     else if (v.startsWith("MSG:")) {
                         document.getElementById('msg').innerText = v.replace("MSG:", "");
                     }
                 });
 
-                // 送信設定 (iPhone -> Pico)
+                // --- 送信設定 (iPhone -> Pico) ---
                 rxChar = await service.getCharacteristic(UART_RX_UUID);
 
                 document.getElementById('msg').innerText = "接続完了";
@@ -94,15 +162,21 @@
                 document.getElementById('ui').style.display = "block";
 
             } catch (error) {
-                alert("エラー: " + error);
+                console.error(error);
+                alert("接続エラーが発生しました。再読み込みして試してください。\n" + error);
                 document.getElementById('msg').innerText = "接続失敗";
             }
         }
 
+        // Picoに文字を送る関数
         async function sendData(data) {
             if (!rxChar) return;
-            const encoder = new TextEncoder();
-            await rxChar.writeValue(encoder.encode(data.toUpperCase()));
+            try {
+                const encoder = new TextEncoder();
+                await rxChar.writeValue(encoder.encode(data.toUpperCase()));
+            } catch (error) {
+                console.error("送信エラー:", error);
+            }
         }
     </script>
 </body>
