@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BOMB MONITOR BLE - SOUND EDITION</title>
+    <style>
+        body { background-color: black; color: white; font-family: 'Courier New', Courier, monospace; text-align: center; margin-top: 100px; overflow: hidden; transition: background-color 0.5s; }
+        #timer { font-size: 15vw; font-weight: bold; margin-bottom: 50px; }
+        #message { font-size: 4vw; color: #00FF00; min-height: 1.5em; }
+        #controls { margin-top: 50px; }
+        button { background: none; border: 2px solid white; color: white; padding: 15px 30px; font-size: 20px; cursor: pointer; border-radius: 10px; }
+        button:active { background-color: white; color: black; }
+        .hidden { display: none; }
+        input { background: #333; color: white; border: 1px solid white; font-size: 24px; width: 60px; text-align: center; border-radius: 5px; }
+    </style>
+</head>
+<body>
+
+    <audio id="bgm" src="時計じかけ.mp3" loop></audio>
+    <audio id="se_success" src="成功.mp3"></audio>
+    <audio id="se_explosion" src="爆発.mp3"></audio>
+
+    <div id="timer">180.00</div>
+    <div id="message">Bluetooth未接続</div>
+
+    <div id="setup">
+        <button onclick="connectBLE()">PICOに接続 & オーディオ有効化</button>
+    </div>
+
+    <div id="controls" class="hidden">
+        <p>パターン入力 (A-I):</p>
+        <input type="text" id="patternInput" maxlength="1">
+        <button onclick="sendData(document.getElementById('patternInput').value)">セット</button>
+        <br><br><br>
+        <button onclick="sendData('S')" style="border-color: #FF4444; color: #FF4444;">START MISSION</button>
+    </div>
+
+    <script>
+        const UART_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+        const UART_TX_CHARACTERISTIC_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+        const UART_RX_CHARACTERISTIC_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+
+        let bluetoothDevice;
+        let rxCharacteristic;
+
+        // 音声要素の取得
+        const bgm = document.getElementById('bgm');
+        const seSuccess = document.getElementById('se_success');
+        const seExplosion = document.getElementById('se_explosion');
+
+        async function connectBLE() {
+            try {
+                // ブラウザの音声再生制限を解除するための「空再生」
+                bgm.play().then(() => { bgm.pause(); bgm.currentTime = 0; });
+
+                bluetoothDevice = await navigator.bluetooth.requestDevice({
+                    filters: [{ name: 'PICO_BOMB_V2' }],
+                    optionalServices: [UART_SERVICE_UUID]
+                });
+
+                const server = await bluetoothDevice.gatt.connect();
+                const service = await server.getPrimaryService(UART_SERVICE_UUID);
+                const txChar = await service.getCharacteristic(UART_TX_CHARACTERISTIC_UUID);
+                await txChar.startNotifications();
+                txChar.addEventListener('characteristicvaluechanged', handleNotifications);
+                rxCharacteristic = await service.getCharacteristic(UART_RX_CHARACTERISTIC_UUID);
+
+                document.getElementById('message').innerText = "接続完了！システム待機中...";
+                document.getElementById('setup').classList.add('hidden');
+                document.getElementById('controls').classList.remove('hidden');
+            } catch (error) {
+                alert("接続失敗: " + error);
+            }
+        }
+
+        function handleNotifications(event) {
+            let value = new TextDecoder().decode(event.target.value);
+            
+            if (value.startsWith("TIME:")) {
+                document.getElementById('timer').innerText = value.replace("TIME:", "");
+            } 
+            else if (value.includes("START_BGM")) {
+                bgm.currentTime = 0;
+                bgm.play();
+                document.body.style.backgroundColor = "black";
+            }
+            else if (value.includes("MISSION_COMPLETE")) {
+                bgm.pause();
+                seSuccess.play();
+                document.body.style.backgroundColor = "#000088"; // 深い青
+                document.getElementById('message').innerText = "MISSION COMPLETE!";
+            } 
+            else if (value.includes("MISSION_FAILED")) {
+                bgm.pause();
+                seExplosion.play();
+                document.body.style.backgroundColor = "#880000"; // 深い赤
+                document.getElementById('message').innerText = "MISSION FAILED...";
+            }
+            else if (value.startsWith("MSG:")) {
+                document.getElementById('message').innerText = value.replace("MSG:", "");
+            }
+        }
+
+        async function sendData(data) {
+            if (!rxCharacteristic) return;
+            const encoder = new TextEncoder();
+            await rxCharacteristic.writeValue(encoder.encode(data.toUpperCase()));
+        }
+    </script>
+</body>
+</html>
